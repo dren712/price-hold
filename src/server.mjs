@@ -31,6 +31,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 
 export async function createHandler({ env = process.env, providers, hostedReplay = false, dataFile = join(root, 'data', 'live-ledger.json'), agentLogs = [join(root, 'data', 'agent-run.jsonl'), join(root, 'evidence', 'agent-run-live.jsonl'), join(root, 'evidence', 'agent-run-live-INTERRUPTED-17min.jsonl')] } = {}) {
   const { cfg, providers: live, gate } = createLiveGate({ env, ledgerFile: dataFile, providers });
+  const requestGate = () => hostedReplay ? createLiveGate({ env, providers: live }).gate : gate;
   const replay = new Replay({ cfg });
   await replay.goto(OPENING_STEP);
   let queue = Promise.resolve(); // replay mutations run one at a time
@@ -51,11 +52,10 @@ export async function createHandler({ env = process.env, providers, hostedReplay
     await scene.goto(validateStep(step));
     return scene;
   };
-  const liveUnavailable = 'Live checks require a long-running Price Hold server. This hosted demo runs the recorded replay and shows the captured agent log.';
-  const liveView = () => {
+  const liveView = (gate) => {
     const known = new Map(TOKENS.map((t) => [t.mint, t]));
     for (const e of gate.ledger.state.events) if (!known.has(e.request.mint)) known.set(e.request.mint, { symbol: e.request.symbol ?? e.evidence.identity?.symbol ?? 'Unlisted', name: e.evidence.identity?.name ?? 'Unlisted mint', mint: e.request.mint, balance: 0 });
-    return { mode: 'live', ...info(), ...buildView({ ledger: gate.ledger, sandbox: null, tokens: [...known.values()], rawMarks: gate.rawMarks }) };
+    return { mode: 'live', ...info(), ...(hostedReplay ? { llm: false, isolated: true } : {}), ...buildView({ ledger: gate.ledger, sandbox: null, tokens: [...known.values()], rawMarks: gate.rawMarks }) };
   };
 
   const routes = {
@@ -81,14 +81,15 @@ export async function createHandler({ env = process.env, providers, hostedReplay
       const log = readRunLog(readFileSync(file, 'utf8'));
       return { mode: 'agent', ...info(), run: { file: relative(root, file), start: log.start, end: log.end, summary: log.summary, pauses: log.pauses, badLines: log.badLines, attempts: log.attempts } };
     },
-    'GET /api/live': () => hostedReplay ? { ...liveView(), unavailable: liveUnavailable } : liveView(),
+    'GET /api/live': () => liveView(requestGate()),
     'POST /api/live/check': async (body) => {
       const bad = validateRequest({ mint: body.mint, symbol: body.symbol || undefined });
       if (bad) throw httpError(400, bad);
+      const gate = requestGate();
       const r = await gate.check({ mint: body.mint, symbol: body.symbol || undefined, requestId: body.requestId });
-      return { decision: r.event.seq, duplicate: Boolean(r.duplicate), ...liveView() };
+      return { decision: r.event.seq, duplicate: Boolean(r.duplicate), ...liveView(gate) };
     },
-    'POST /api/live/clear': () => { gate.ledger.reset(); gate.rawMarks = {}; return liveView(); },
+    'POST /api/live/clear': () => { const gate = requestGate(); gate.ledger.reset(); gate.rawMarks = {}; return liveView(gate); },
     'POST /api/note': async (body) => {
       if (!llmConfigured(env)) throw httpError(409, 'No LLM_API_KEY is set. The product runs without one.');
       const ledger = body.mode === 'live' ? gate.ledger : replay.ledger;
@@ -99,11 +100,12 @@ export async function createHandler({ env = process.env, providers, hostedReplay
       return { note };
     },
     'POST /api/v1/check': async (body) => {
-      const r = await gate.checkPrice({ mint: body.mint, ticker: body.ticker ?? body.symbol });
+      const r = await requestGate().checkPrice({ mint: body.mint, ticker: body.ticker ?? body.symbol });
       if (r.error) throw httpError(400, r.error);
       return r;
     },
     'POST /api/v1/size': async (body) => {
+      if (hostedReplay) throw httpError(503, 'Sizing needs a persistent live ledger. Use the local MCP server for agent actions.');
       const r = await gate.sizeAction({ mint: body.mint, usd: body.usd, ticker: body.ticker ?? body.symbol });
       if (r.error) throw httpError(400, r.error);
       if (r.refused) throw httpError(409, `refused: price is held (${r.reason})`, r);
@@ -115,15 +117,15 @@ export async function createHandler({ env = process.env, providers, hostedReplay
     const url = new URL(req.url, 'http://localhost');
     const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
     try {
-      if (hostedReplay && /^\/api\/(v1\/|live\/|note$)/.test(url.pathname)) {
-        return send(503, { error: liveUnavailable });
+      if (hostedReplay && url.pathname === '/api/note') {
+        return send(503, { error: 'Notes require persistent decision history.' });
       }
       const priceMatch = req.method === 'GET' && url.pathname.match(/^\/api\/v1\/price\/([^/]+)$/);
       if (priceMatch) {
         const q = { mint: priceMatch[1], symbol: url.searchParams.get('symbol') || undefined };
         const bad = validateRequest(q);
         if (bad) return send(400, { error: bad });
-        return send(200, { ...(await gate.price(q)), attribution: ATTRIBUTION });
+        return send(200, { ...(await requestGate().price(q)), attribution: ATTRIBUTION });
       }
       const handler = routes[`${req.method} ${url.pathname}`];
       if (handler) {

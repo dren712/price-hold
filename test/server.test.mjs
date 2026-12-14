@@ -56,6 +56,8 @@ test('hosted replay makes each browser step independent and refuses stateless li
     const resent = await (await call('replay/resubmit', { step: 7 })).json();
     assert.equal(resent.resubmit.duplicate, true);
     assert.equal(resent.resubmit.unchanged, true);
+    assert.equal((await (await call('live')).json()).isolated, true);
+    assert.equal((await call('live/check', { mint: 'invalid' })).status, 400);
     assert.equal((await call('v1/size', { mint: MINT, usd: 50 })).status, 503);
   } finally { server.close(); }
 });

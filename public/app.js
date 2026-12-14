@@ -88,7 +88,7 @@ function paint() {
   }
   $('modeline').innerHTML = v.mode === 'replay'
     ? `<span class="pill real">Replay</span> Real responses recorded ${esc(stamp(v.recordedAt))}. Injected faults are labelled. Wallet balances are simulated.`
-    : `<span class="pill real">Live</span> Each check calls CoinGecko, Jupiter and Solana mainnet now. Read-only. CoinGecko key: ${esc(v.coingeckoKey)}.`;
+    : `<span class="pill real">Live</span> Checks call CoinGecko, Jupiter and Solana mainnet now. Read-only. ${v.isolated ? 'This hosted check does not retain decision history. Sizing and automatic recovery require the local MCP server.' : `CoinGecko key: ${esc(v.coingeckoKey)}.`}`;
   const form = $('liveform'); const keep = form ? { mint: form.mint.value, symbol: form.symbol.value } : null;
   $('controls').innerHTML = v.mode === 'replay' ? replayControls(v) : liveControls(v);
   if (keep && $('liveform')) { $('liveform').mint.value = keep.mint; $('liveform').symbol.value = keep.symbol; }
