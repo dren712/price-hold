@@ -1,0 +1,17 @@
+{
+  "framework": null,
+  "buildCommand": "mkdir -p .vercel-static && cp public/mark.svg .vercel-static/",
+  "outputDirectory": ".vercel-static",
+  "functions": {
+    "api/dispatch.mjs": {
+      "includeFiles": "{public/**,fixtures/recorded.json,evidence/**}",
+      "maxDuration": 60
+    }
+  },
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "/api/dispatch?__pathname=$1"
+    }
+  ]
+}

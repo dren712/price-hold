@@ -41,6 +41,25 @@ test('first screen is a loaded example with a verdict; replay controls work', as
   } finally { server.close(); }
 });
 
+test('hosted replay makes each browser step independent and refuses stateless live sizing', async () => {
+  const { createServer } = await import('node:http');
+  const { default: dispatch } = await import('../api/dispatch.mjs');
+  const server = createServer(dispatch);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const call = (path, body) => fetch(`http://127.0.0.1:${server.address().port}/api/dispatch?__pathname=api/${path}`,
+    body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
+  try {
+    const next = async (step) => (await (await call('replay/next', { step })).json()).step;
+    assert.equal(await next(6), 7);
+    assert.equal(await next(2), 3);
+    assert.equal((await (await call('replay')).json()).step, 2);
+    const resent = await (await call('replay/resubmit', { step: 7 })).json();
+    assert.equal(resent.resubmit.duplicate, true);
+    assert.equal(resent.resubmit.unchanged, true);
+    assert.equal((await call('v1/size', { mint: MINT, usd: 50 })).status, 503);
+  } finally { server.close(); }
+});
+
 test('live gate: size is served when admitted, refused with 409 when held, and recovers; no key leaks', async () => {
   const { server, call } = await boot();
   try {

@@ -29,7 +29,7 @@ export function loadDotEnv(file = join(root, '.env')) {
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 
-export async function createApp({ env = process.env, providers, dataFile = join(root, 'data', 'live-ledger.json'), agentLogs = [join(root, 'data', 'agent-run.jsonl'), join(root, 'evidence', 'agent-run-live.jsonl')] } = {}) {
+export async function createHandler({ env = process.env, providers, hostedReplay = false, dataFile = join(root, 'data', 'live-ledger.json'), agentLogs = [join(root, 'data', 'agent-run.jsonl'), join(root, 'evidence', 'agent-run-live.jsonl'), join(root, 'evidence', 'agent-run-live-INTERRUPTED-17min.jsonl')] } = {}) {
   const { cfg, providers: live, gate } = createLiveGate({ env, ledgerFile: dataFile, providers });
   const replay = new Replay({ cfg });
   await replay.goto(OPENING_STEP);
@@ -40,8 +40,18 @@ export async function createApp({ env = process.env, providers, dataFile = join(
     cfg: { maxMarkAgeSec: cfg.maxMarkAgeSec, maxQuoteAgeSec: cfg.maxQuoteAgeSec, maxSlotLag: cfg.maxSlotLag, agreementPct: cfg.agreementPct, recoveryPasses: cfg.recoveryPasses, maxAttempts: cfg.maxAttempts, serveTtlSec: cfg.serveTtlSec },
     coingeckoKey: live.coingeckoKey ?? 'none', llm: llmConfigured(env),
   });
-  const replayView = () => ({ mode: 'replay', ...info(), step: replay.step, steps: STEPS.map(({ key, title, blurb, inject }) => ({ key, title, blurb, injected: Boolean(inject) })),
-    recordedAt: replay.recording.rounds[0].startedAt, ...buildView({ ledger: replay.ledger, sandbox: replay.sandbox, tokens: TOKENS, rawMarks: replay.rawMarks }) });
+  const replayView = (scene = replay) => ({ mode: 'replay', ...info(), ...(hostedReplay ? { llm: false } : {}), step: scene.step, steps: STEPS.map(({ key, title, blurb, inject }) => ({ key, title, blurb, injected: Boolean(inject) })),
+    recordedAt: scene.recording.rounds[0].startedAt, ...buildView({ ledger: scene.ledger, sandbox: scene.sandbox, tokens: TOKENS, rawMarks: scene.rawMarks }) });
+  const validateStep = (step) => {
+    if (!Number.isInteger(step) || step < 0 || step > STEPS.length) throw httpError(400, `step must be an integer from 0 to ${STEPS.length}`);
+    return step;
+  };
+  const loadScene = async (step) => {
+    const scene = new Replay({ cfg });
+    await scene.goto(validateStep(step));
+    return scene;
+  };
+  const liveUnavailable = 'Live checks require a long-running Price Hold server. This hosted demo runs the recorded replay and shows the captured agent log.';
   const liveView = () => {
     const known = new Map(TOKENS.map((t) => [t.mint, t]));
     for (const e of gate.ledger.state.events) if (!known.has(e.request.mint)) known.set(e.request.mint, { symbol: e.request.symbol ?? e.evidence.identity?.symbol ?? 'Unlisted', name: e.evidence.identity?.name ?? 'Unlisted mint', mint: e.request.mint, balance: 0 });
@@ -51,20 +61,27 @@ export async function createApp({ env = process.env, providers, dataFile = join(
   const routes = {
     'GET /api/health': () => ({ ok: true }),
     'GET /api/replay': () => replayView(),
-    'POST /api/replay/next': () => serial(async () => { await replay.next(); return replayView(); }),
-    'POST /api/replay/reset': () => serial(async () => { replay.reset(); return replayView(); }),
+    'POST /api/replay/next': async (body) => hostedReplay
+      ? replayView(await loadScene(Math.min(STEPS.length, validateStep(body.step) + 1)))
+      : serial(async () => { await replay.next(); return replayView(); }),
+    'POST /api/replay/reset': async () => hostedReplay
+      ? replayView(await loadScene(0))
+      : serial(async () => { replay.reset(); return replayView(); }),
     'POST /api/replay/goto': (body) => serial(async () => {
-      if (!Number.isInteger(body.step) || body.step < 0 || body.step > STEPS.length) throw httpError(400, `step must be an integer from 0 to ${STEPS.length}`);
-      await replay.goto(body.step); return replayView();
+      if (hostedReplay) return replayView(await loadScene(body.step));
+      await replay.goto(validateStep(body.step)); return replayView();
     }),
-    'POST /api/replay/resubmit': () => serial(async () => ({ resubmit: replay.resubmitLast(), ...replayView() })),
+    'POST /api/replay/resubmit': (body) => serial(async () => {
+      const scene = hostedReplay ? await loadScene(body.step) : replay;
+      return { resubmit: scene.resubmitLast(), ...replayView(scene) };
+    }),
     'GET /api/agent-run': () => {
       const file = agentLogs.filter((f) => existsSync(f)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
       if (!file) return { mode: 'agent', ...info(), run: null };
       const log = readRunLog(readFileSync(file, 'utf8'));
       return { mode: 'agent', ...info(), run: { file: relative(root, file), start: log.start, end: log.end, summary: log.summary, pauses: log.pauses, badLines: log.badLines, attempts: log.attempts } };
     },
-    'GET /api/live': () => liveView(),
+    'GET /api/live': () => hostedReplay ? { ...liveView(), unavailable: liveUnavailable } : liveView(),
     'POST /api/live/check': async (body) => {
       const bad = validateRequest({ mint: body.mint, symbol: body.symbol || undefined });
       if (bad) throw httpError(400, bad);
@@ -94,10 +111,13 @@ export async function createApp({ env = process.env, providers, dataFile = join(
     },
   };
 
-  return createServer(async (req, res) => {
+  return async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
     try {
+      if (hostedReplay && /^\/api\/(v1\/|live\/|note$)/.test(url.pathname)) {
+        return send(503, { error: liveUnavailable });
+      }
       const priceMatch = req.method === 'GET' && url.pathname.match(/^\/api\/v1\/price\/([^/]+)$/);
       if (priceMatch) {
         const q = { mint: priceMatch[1], symbol: url.searchParams.get('symbol') || undefined };
@@ -130,7 +150,11 @@ export async function createApp({ env = process.env, providers, dataFile = join(
       console.error(err);
       send(500, { error: 'internal error' });
     }
-  });
+  };
+}
+
+export async function createApp(options) {
+  return createServer(await createHandler(options));
 }
 
 function httpError(status, message, extra) { const e = new Error(message); e.status = status; e.extra = extra; return e; }

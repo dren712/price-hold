@@ -76,6 +76,11 @@ function paint() {
   const agent = v.mode === 'agent';
   $('agentrun').hidden = !agent; $('grid').hidden = agent; $('controls').hidden = agent;
   if (agent) { $('modeline').innerHTML = agentLine(v.run); $('agentrun').innerHTML = agentRun(v.run); return; }
+  if (v.unavailable) {
+    $('grid').hidden = true; $('controls').hidden = true;
+    $('modeline').textContent = v.unavailable;
+    return;
+  }
   $('modeline').innerHTML = v.mode === 'replay'
     ? `<span class="pill real">Replay</span> Real responses recorded ${esc(stamp(v.recordedAt))}. Injected faults are labelled. Wallet balances are simulated.`
     : `<span class="pill real">Live</span> Each check calls CoinGecko, Jupiter and Solana mainnet now. Read-only. CoinGecko key: ${esc(v.coingeckoKey)}.`;
@@ -258,9 +263,9 @@ document.addEventListener('click', (ev) => {
   if (b.dataset.mint) { const e = state.view.events.find((x) => x.request.mint === b.dataset.mint); state.mint = b.dataset.mint; state.seq = e?.seq ?? null; return render(); }
   if (b.dataset.preset) { const f = $('liveform'); f.mint.value = b.dataset.preset; f.symbol.value = b.dataset.symbol; return f.requestSubmit(); }
   const act = b.dataset.act;
-  if (act === 'next') return run(async () => { state.resubmit = null; take(await api('/api/replay/next', {})); });
+  if (act === 'next') return run(async () => { state.resubmit = null; take(await api('/api/replay/next', { step: state.view.step })); });
   if (act === 'reset') return run(async () => { state.resubmit = null; take(await api('/api/replay/reset', {})); });
-  if (act === 'resubmit') return run(async () => { const r = await api('/api/replay/resubmit', {}); state.resubmit = r.resubmit; take(r, { follow: false }); });
+  if (act === 'resubmit') return run(async () => { const r = await api('/api/replay/resubmit', { step: state.view.step }); state.resubmit = r.resubmit; take(r, { follow: false }); });
   if (act === 'clear') return run(async () => take(await api('/api/live/clear', {})));
   if (act === 'note') return run(async () => { await api('/api/note', { mode: state.mode, seq: state.seq }); take(await api(`/api/${state.mode}`), { follow: false }); });
 });

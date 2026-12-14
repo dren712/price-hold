@@ -118,7 +118,7 @@ The "Agent run" tab shows `data/agent-run.jsonl` if present, otherwise `evidence
 - A failed fetch is never cached.
 - HTTP 429 after 3 attempts produces the reason **CoinGecko rate-limited**, in the rule detail, the API and MCP replies, the explanation ("held: CoinGecko rate-limited") and the agent log. It is never reported as a generic failure or as "not listed".
 
-## How CoinGecko is used
+## How CoinGecko API is used
 
 - `GET /coins/solana/contract/{mint}`: identity. The record must name the mint as its Solana contract.
 - `GET /simple/token_price/solana?contract_addresses={mint}&vs_currencies=usd&include_last_updated_at=true`: the mark and its age.
@@ -126,7 +126,7 @@ The "Agent run" tab shows `data/agent-run.jsonl` if present, otherwise `evidence
 - Works without a key, which is the default. `COINGECKO_API_KEY` is optional, read by the server only, sent as a header, and never appears in any response or in `public/`.
 - Attribution is shown in the page footer and in API responses.
 
-## How Solana is used
+## Solana integration
 
 - Solana mainnet RPC `getTokenSupply` for mint decimals (so the quote is scaled from the chain, not a token list) and `getSlot` for the chain tip.
 - Jupiter quote API (`/swap/v1/quote`, USDC in, token out) as the on-chain price observation, with its `contextSlot`.
