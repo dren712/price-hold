@@ -27,7 +27,7 @@ export function loadDotEnv(file = join(root, '.env')) {
   }
 }
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
 
 export async function createHandler({ env = process.env, providers, hostedReplay = false, dataFile = join(root, 'data', 'live-ledger.json'), agentLogs = [join(root, 'data', 'agent-run.jsonl'), join(root, 'evidence', 'agent-run-live.jsonl'), join(root, 'evidence', 'agent-run-live-INTERRUPTED-17min.jsonl')] } = {}) {
   const { cfg, providers: live, gate } = createLiveGate({ env, ledgerFile: dataFile, providers });

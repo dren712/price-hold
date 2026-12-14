@@ -16,7 +16,7 @@
   // Set the saved theme before first paint.
   (function () {
     var q = new URLSearchParams(location.search).get('theme');
-    var t = q || localStorage.getItem('ph-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    var t = q || localStorage.getItem('ph-theme') || 'dark';
     document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light';
   })();
 </script>
@@ -34,14 +34,16 @@
     <button type="button" id="mode-live" aria-pressed="false">Live</button>
     <button type="button" id="mode-agent" aria-pressed="false">Agent run</button>
   </div>
+  <span class="network">Solana mainnet</span>
   <button type="button" class="ghost" id="theme" aria-label="Switch colour theme">Theme</button>
 </header>
 
 <main id="main">
   <section class="promise">
-    <h1 id="main-title" tabindex="-1">One price source is never enough.</h1>
-    <p class="lede">Price Hold sits between CoinGecko and your Solana agent. It admits a token’s price only when a fresh on-chain Jupiter quote agrees. Otherwise it holds the price, refuses any action sized from it, and releases it on its own once checks agree again.</p>
-    <p class="modeline" id="modeline" role="status"></p>
+    <div><p class="hero-label">AGENT SAFETY WORKSPACE</p><h1 id="main-title" tabindex="-1">One price source is <em>never enough.</em></h1>
+    <p class="lede">Gate each CoinGecko mark on independent Solana and Jupiter checks. If they disagree, the agent refuses the action and keeps checking.</p>
+    <p class="modeline" id="modeline" role="status"></p></div>
+    <aside class="hero-card"><p class="hero-label">INJECTED POPCAT FAULT</p><strong>1,000×</strong><p>A bad mark would size a $250 action at about 10.1 million tokens. Watch the agent refuse it.</p><a href="#label">Follow the decision ↓</a></aside>
   </section>
 
   <section id="controls" aria-label="Controls"></section>
@@ -76,6 +78,7 @@
 <footer class="foot">
   <p><a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">Price data by CoinGecko</a>. On-chain quotes from the Jupiter quote API. Mint decimals and slots from Solana mainnet RPC.</p>
   <p>Research prototype. Not financial advice. A passing check means two sources agreed at one moment, nothing more.</p>
+  <p class="footer-links"><a href="https://github.com/dren712/price-hold">GitHub ↗</a><a href="https://solana.com">Solana ↗</a></p>
 </footer>
 <script type="module" src="/app.js"></script>
 </body>
