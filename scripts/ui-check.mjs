@@ -187,6 +187,14 @@ await check('reduced motion: the replay still works with the setting on', async 
   must(await js(`Boolean(document.querySelector('#label').textContent.trim())`), 'verdict did not render');
 });
 
+await check('decision mint has a Solana Explorer link and an accessible copy control', async () => {
+  await open('/');
+  const mint = await js(`document.querySelector('[data-copy-mint]').dataset.copyMint`);
+  must(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint), 'invalid mint address');
+  must(await js(`document.querySelector('.tag .mint a').href`) === 'https://explorer.solana.com/address/' + mint, 'missing Solana Explorer address');
+  must(await js(`document.querySelector('[data-copy-mint]').getAttribute('aria-label')`) === 'Copy mint address', 'missing copy label');
+});
+
 await check('no uncaught page errors during any check', async () => { must(pageErrors.length === 0, pageErrors.slice(0, 3).join(' | ')); });
 for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'}  ${r.name}${r.note ? `  [${r.note}]` : ''}`);
 const failed = results.filter((r) => !r.ok).length;

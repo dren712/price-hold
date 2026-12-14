@@ -25,7 +25,7 @@ async function api(path, body) {
 async function run(fn) {
   if (state.busy) return;
   state.busy = true; state.error = null; render();
-  try { await fn(); } catch (e) { state.error = e.message === 'Failed to fetch' ? 'The local server did not answer. Is npm start still running?' : e.message; }
+  try { await fn(); } catch (e) { state.error = e.message === 'Failed to fetch' ? 'Could not reach Price Hold. Check your connection and try again.' : e.message; }
   state.busy = false; render();
 }
 
@@ -71,7 +71,12 @@ function render() {
 function paint() {
   const v = state.view;
   document.body.classList.toggle('busy', state.busy);
-  if (!v) { $('label').innerHTML = `<p class="empty">${state.error ? esc(state.error) : 'Loading the example…'}</p>`; return; }
+  if (!v) {
+    $('label').innerHTML = state.error
+      ? `<div class="empty"><p role="alert">${esc(state.error)}</p><button type="button" class="btn" data-act="retry-load">Try again</button></div>`
+      : '<div class="empty skeleton" role="status">Loading the example…</div>';
+    return;
+  }
   for (const el of document.querySelectorAll('[data-cfg]')) el.textContent = v.cfg[el.dataset.cfg];
   const agent = v.mode === 'agent';
   $('agentrun').hidden = !agent; $('grid').hidden = agent; $('controls').hidden = agent;
@@ -186,7 +191,7 @@ function label(e, v) {
   <article class="tag fade ${held ? 'held' : ''}">
     <div class="who"><span>${esc(sym)}</span>
       <span class="pill ${inj ? 'inject' : 'real'}">${inj ? 'Injected fault' : v.mode === 'live' ? 'Live' : 'Recorded, unaltered'}</span></div>
-    <div class="mint">${esc(e.request.mint)}</div>
+    <div class="mint"><a href="https://explorer.solana.com/address/${esc(e.request.mint)}" target="_blank" rel="noopener" title="${esc(e.request.mint)}">Mint ${esc(short(e.request.mint))} ↗</a><button type="button" class="btn" data-copy-mint="${esc(e.request.mint)}" aria-label="Copy mint address">Copy</button></div>
     <div class="price num ${e.markUsd === null ? 'none' : ''}">${e.markUsd === null ? 'No price' : esc(price(e.markUsd))}</div>
     <div class="sub">${e.markUsd === null ? 'No CoinGecko mark was obtained.' : `CoinGecko mark${inj ? ' as delivered with the injected fault' : ''}`}</div>
     <div class="row"><span class="stamp ${held ? 'held' : 'ok'}">${held ? 'HELD' : e.change === 'released' ? 'RELEASED' : 'ADMITTED'}</span>
@@ -256,13 +261,25 @@ function log(v) {
     <span class="t">${e.seq}</span><span>${esc(e.request.symbol ?? short(e.request.mint))} · ${esc(e.change)}${e.meta?.injected ? ' <span class="pill inject">Injected</span>' : ''}</span><span class="t">${esc(clock(e.decidedAt))}</span></button>`).join('')}</div>`;
 }
 
-document.addEventListener('click', (ev) => {
+document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('button'); if (!b) return;
   if (b.dataset.goto) return run(async () => { state.resubmit = null; take(await api('/api/replay/goto', { step: Number(b.dataset.goto) })); });
   if (b.dataset.seq) { const e = state.view.events.find((x) => x.seq === Number(b.dataset.seq)); state.seq = e.seq; state.mint = e.request.mint; return render(); }
   if (b.dataset.mint) { const e = state.view.events.find((x) => x.request.mint === b.dataset.mint); state.mint = b.dataset.mint; state.seq = e?.seq ?? null; return render(); }
   if (b.dataset.preset) { const f = $('liveform'); f.mint.value = b.dataset.preset; f.symbol.value = b.dataset.symbol; return f.requestSubmit(); }
   const act = b.dataset.act;
+  if (act === 'retry-load') return load();
+  if (b.dataset.copyMint) {
+    try {
+      await navigator.clipboard.writeText(b.dataset.copyMint);
+      b.textContent = 'Copied';
+      $('copy-state').textContent = 'Mint address copied.';
+    } catch {
+      b.textContent = 'Copy blocked';
+      $('copy-state').textContent = 'Copy blocked. Open the mint in Solana Explorer to copy it.';
+    }
+    return;
+  }
   if (act === 'next') return run(async () => { state.resubmit = null; take(await api('/api/replay/next', { step: state.view.step })); });
   if (act === 'reset') return run(async () => { state.resubmit = null; take(await api('/api/replay/reset', {})); });
   if (act === 'resubmit') return run(async () => { const r = await api('/api/replay/resubmit', { step: state.view.step }); state.resubmit = r.resubmit; take(r, { follow: false }); });
