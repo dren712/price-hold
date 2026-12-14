@@ -1,0 +1,144 @@
+import { statSync } from 'node:fs';
+import { relative } from 'node:path';
+import { readRunLog } from './runner.mjs';
+// HTTP surface. Binds to localhost by default. Keys stay in this process; no
+// response ever includes them.
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Replay } from './replay.mjs';
+import { createLiveGate, ATTRIBUTION } from './gate.mjs';
+import { buildView } from './view.mjs';
+import { validateRequest } from './policy.mjs';
+import { llmConfigured, llmNote } from './explain.mjs';
+import { TOKENS } from '../fixtures/tokens.mjs';
+import { STEPS, OPENING_STEP } from '../fixtures/scenario.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+
+// Minimal .env loader: KEY=value lines, no overrides of real environment.
+export function loadDotEnv(file = join(root, '.env')) {
+  if (!existsSync(file)) return;
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+}
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+
+export async function createApp({ env = process.env, providers, dataFile = join(root, 'data', 'live-ledger.json'), agentLogs = [join(root, 'data', 'agent-run.jsonl'), join(root, 'evidence', 'agent-run-live.jsonl')] } = {}) {
+  const { cfg, providers: live, gate } = createLiveGate({ env, ledgerFile: dataFile, providers });
+  const replay = new Replay({ cfg });
+  await replay.goto(OPENING_STEP);
+  let queue = Promise.resolve(); // replay mutations run one at a time
+  const serial = (fn) => { const p = queue.then(fn, fn); queue = p.catch(() => {}); return p; };
+
+  const info = () => ({
+    cfg: { maxMarkAgeSec: cfg.maxMarkAgeSec, maxQuoteAgeSec: cfg.maxQuoteAgeSec, maxSlotLag: cfg.maxSlotLag, agreementPct: cfg.agreementPct, recoveryPasses: cfg.recoveryPasses, maxAttempts: cfg.maxAttempts, serveTtlSec: cfg.serveTtlSec },
+    coingeckoKey: live.coingeckoKey ?? 'none', llm: llmConfigured(env),
+  });
+  const replayView = () => ({ mode: 'replay', ...info(), step: replay.step, steps: STEPS.map(({ key, title, blurb, inject }) => ({ key, title, blurb, injected: Boolean(inject) })),
+    recordedAt: replay.recording.rounds[0].startedAt, ...buildView({ ledger: replay.ledger, sandbox: replay.sandbox, tokens: TOKENS, rawMarks: replay.rawMarks }) });
+  const liveView = () => {
+    const known = new Map(TOKENS.map((t) => [t.mint, t]));
+    for (const e of gate.ledger.state.events) if (!known.has(e.request.mint)) known.set(e.request.mint, { symbol: e.request.symbol ?? e.evidence.identity?.symbol ?? 'Unlisted', name: e.evidence.identity?.name ?? 'Unlisted mint', mint: e.request.mint, balance: 0 });
+    return { mode: 'live', ...info(), ...buildView({ ledger: gate.ledger, sandbox: null, tokens: [...known.values()], rawMarks: gate.rawMarks }) };
+  };
+
+  const routes = {
+    'GET /api/health': () => ({ ok: true }),
+    'GET /api/replay': () => replayView(),
+    'POST /api/replay/next': () => serial(async () => { await replay.next(); return replayView(); }),
+    'POST /api/replay/reset': () => serial(async () => { replay.reset(); return replayView(); }),
+    'POST /api/replay/goto': (body) => serial(async () => {
+      if (!Number.isInteger(body.step) || body.step < 0 || body.step > STEPS.length) throw httpError(400, `step must be an integer from 0 to ${STEPS.length}`);
+      await replay.goto(body.step); return replayView();
+    }),
+    'POST /api/replay/resubmit': () => serial(async () => ({ resubmit: replay.resubmitLast(), ...replayView() })),
+    'GET /api/agent-run': () => {
+      const file = agentLogs.filter((f) => existsSync(f)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+      if (!file) return { mode: 'agent', ...info(), run: null };
+      const log = readRunLog(readFileSync(file, 'utf8'));
+      return { mode: 'agent', ...info(), run: { file: relative(root, file), start: log.start, end: log.end, summary: log.summary, pauses: log.pauses, badLines: log.badLines, attempts: log.attempts } };
+    },
+    'GET /api/live': () => liveView(),
+    'POST /api/live/check': async (body) => {
+      const bad = validateRequest({ mint: body.mint, symbol: body.symbol || undefined });
+      if (bad) throw httpError(400, bad);
+      const r = await gate.check({ mint: body.mint, symbol: body.symbol || undefined, requestId: body.requestId });
+      return { decision: r.event.seq, duplicate: Boolean(r.duplicate), ...liveView() };
+    },
+    'POST /api/live/clear': () => { gate.ledger.reset(); gate.rawMarks = {}; return liveView(); },
+    'POST /api/note': async (body) => {
+      if (!llmConfigured(env)) throw httpError(409, 'No LLM_API_KEY is set. The product runs without one.');
+      const ledger = body.mode === 'live' ? gate.ledger : replay.ledger;
+      const event = ledger.state.events[body.seq - 1];
+      if (!event) throw httpError(404, 'no such decision');
+      const note = await llmNote(event, { env });
+      ledger.attachNote(event.seq, note);
+      return { note };
+    },
+    'POST /api/v1/check': async (body) => {
+      const r = await gate.checkPrice({ mint: body.mint, ticker: body.ticker ?? body.symbol });
+      if (r.error) throw httpError(400, r.error);
+      return r;
+    },
+    'POST /api/v1/size': async (body) => {
+      const r = await gate.sizeAction({ mint: body.mint, usd: body.usd, ticker: body.ticker ?? body.symbol });
+      if (r.error) throw httpError(400, r.error);
+      if (r.refused) throw httpError(409, `refused: price is held (${r.reason})`, r);
+      return r;
+    },
+  };
+
+  return createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+    try {
+      const priceMatch = req.method === 'GET' && url.pathname.match(/^\/api\/v1\/price\/([^/]+)$/);
+      if (priceMatch) {
+        const q = { mint: priceMatch[1], symbol: url.searchParams.get('symbol') || undefined };
+        const bad = validateRequest(q);
+        if (bad) return send(400, { error: bad });
+        return send(200, { ...(await gate.price(q)), attribution: ATTRIBUTION });
+      }
+      const handler = routes[`${req.method} ${url.pathname}`];
+      if (handler) {
+        let body = {};
+        if (req.method === 'POST') {
+          let raw = '';
+          for await (const chunk of req) { raw += chunk; if (raw.length > 10000) throw httpError(413, 'body too large'); }
+          if (raw) { try { body = JSON.parse(raw); } catch { throw httpError(400, 'body must be JSON'); } }
+          if (!body || typeof body !== 'object') throw httpError(400, 'body must be a JSON object');
+        }
+        return send(200, await handler(body));
+      }
+      if (url.pathname.startsWith('/api/')) return send(404, { error: 'not found' });
+      if (req.method !== 'GET') return send(405, { error: 'method not allowed' });
+      const rel = normalize(url.pathname === '/' ? '/index.html' : url.pathname).replace(/^(\.\.[/\\])+/, '');
+      const file = join(root, 'public', rel);
+      if (!file.startsWith(join(root, 'public'))) return send(403, { error: 'forbidden' });
+      const data = await readFile(file).catch(() => null);
+      if (!data) return send(404, { error: 'not found' });
+      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+      res.end(data);
+    } catch (err) {
+      if (err.status) return send(err.status, { error: err.message, ...(err.extra ?? {}) });
+      console.error(err);
+      send(500, { error: 'internal error' });
+    }
+  });
+}
+
+function httpError(status, message, extra) { const e = new Error(message); e.status = status; e.extra = extra; return e; }
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  loadDotEnv();
+  const port = Number(process.env.PORT || 4317);
+  const host = process.env.HOST || '127.0.0.1';
+  const server = await createApp();
+  server.listen(port, host, () => console.log(`Price Hold on http://${host}:${port}  (replay loaded; live mode calls CoinGecko, Jupiter and Solana RPC on demand)`));
+}

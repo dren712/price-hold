@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Price Hold · one price source is never enough</title>
+<meta name="description" content="Price Hold admits a CoinGecko mark for a Solana token only when a fresh on-chain Jupiter quote agrees. Otherwise it holds the price and refuses actions sized from it.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
+<script>
+  // Set the saved theme before first paint.
+  (function () {
+    var q = new URLSearchParams(location.search).get('theme');
+    var t = q || localStorage.getItem('ph-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light';
+  })();
+</script>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the example</a>
+<header class="top">
+  <a class="brand" href="/" aria-label="Price Hold home">
+    <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M4 9.5 11 4h15a2 2 0 0 1 2 2v20a2 2 0 0 1-2 2H11l-7-5.5z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><circle cx="10.5" cy="16" r="2" fill="currentColor"/><path d="M16 12h8M16 16h8M16 20h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <span>Price Hold</span>
+  </a>
+  <div class="seg" role="group" aria-label="Data mode">
+    <button type="button" id="mode-replay" aria-pressed="true">Replay</button>
+    <button type="button" id="mode-live" aria-pressed="false">Live</button>
+    <button type="button" id="mode-agent" aria-pressed="false">Agent run</button>
+  </div>
+  <button type="button" class="ghost" id="theme" aria-label="Switch colour theme">Theme</button>
+</header>
+
+<main id="main">
+  <section class="promise">
+    <h1 id="main-title" tabindex="-1">One price source is never enough.</h1>
+    <p class="lede">Price Hold sits between CoinGecko and your Solana agent. It admits a token’s price only when a fresh on-chain Jupiter quote agrees. Otherwise it holds the price, refuses any action sized from it, and releases it on its own once checks agree again.</p>
+    <p class="modeline" id="modeline" role="status"></p>
+  </section>
+
+  <section id="controls" aria-label="Controls"></section>
+
+  <section id="agentrun" aria-label="Agent run" aria-live="polite" hidden></section>
+
+  <div class="grid" id="grid">
+    <section class="col-main" aria-live="polite">
+      <div id="label"></div>
+      <div id="trace"></div>
+      <div id="rules"></div>
+    </section>
+    <aside class="col-side">
+      <div id="action"></div>
+      <div id="wallet"></div>
+      <div id="log"></div>
+    </aside>
+  </div>
+
+  <section class="how">
+    <h2>What decides, and what does not</h2>
+    <div class="how-grid">
+      <div><h3>The agent gathers</h3><p>A planner picks the next check from what it has seen so far: confirm the mint with CoinGecko, read the mark, read decimals from Solana, ask Jupiter for a quote, repeat at a smaller size if they differ, read the chain tip. It retries failed calls at most <span data-cfg="maxAttempts">3</span> times and stops early when no further call could change the outcome. It contains no language model.</p></div>
+      <div><h3>Five fixed rules decide</h3><p>The policy is a pure function. A price is admitted only if every rule passes. A held price needs <span data-cfg="recoveryPasses">2</span> passes in a row, each on a newer Solana slot, before release. Thresholds are in one config file.</p></div>
+      <div><h3>A model may only comment</h3><p>With an optional <code>LLM_API_KEY</code>, a model can add a note to a stored decision. The note is written after the decision, is shown in its own box, and is discarded if it cites a number that is not in the evidence. Without a key nothing changes.</p></div>
+      <div><h3>No wallet is touched</h3><p>The wallet and the action here are numbers in memory. Price Hold holds no keys, signs nothing and sends nothing. Where a portfolio view drops a token it cannot price, Price Hold keeps it on screen with the held value, the reason and the evidence, and restores it on release.</p></div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p><a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">Price data by CoinGecko</a>. On-chain quotes from the Jupiter quote API. Mint decimals and slots from Solana mainnet RPC.</p>
+  <p>Research prototype. Not financial advice. A passing check means two sources agreed at one moment, nothing more.</p>
+</footer>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

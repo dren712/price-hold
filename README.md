@@ -1,0 +1,175 @@
+# Price Hold
+
+**One price source is never enough.** Price Hold sits between CoinGecko and a Solana agent. It admits a token's price only when a fresh, independent on-chain observation (a Jupiter quote) agrees with the CoinGecko mark. Otherwise it holds the price, refuses any action sized from it, and releases it on its own once checks agree again. Every decision is stored with its sources, timestamps and the rule that decided it.
+
+Entry for the AI Agents track of the CoinGecko x Superteam "Long Tail" hackathon. Price data by [CoinGecko](https://www.coingecko.com/en/api).
+
+![First screen: a held price with its verdict](docs/screenshots/01-first-screen-held-desktop.png)
+
+## Who it is for
+
+A developer whose agent values a wallet or sizes an action from one price. If that one price is stale, scaled wrong, attached to the wrong mint, or missing, the agent acts on it anyway. Price Hold is the check in front of that number.
+
+## What it does
+
+1. **Identity first.** Asks CoinGecko whether it lists the exact mint (`/coins/solana/contract/{mint}`), and whether the ticker matches the one the caller expects. A mint with no CoinGecko contract match is held, even if Jupiter will quote it.
+2. **Mark.** Reads the CoinGecko price and its `last_updated_at`. Freshness is measured from `last_updated_at`, not from when the request was made.
+3. **Independent observation.** Reads the mint's decimals from Solana RPC, then asks Jupiter how much of the token $100 of USDC buys. If the two disagree it repeats at $10 to separate trade-size impact from a real disagreement. Reads the current slot to confirm the quote is at the chain tip.
+4. **Five fixed rules decide** (`src/policy.mjs`). All must pass.
+5. **Hold blocks something.** `src/sandbox.mjs` and `POST /api/v1/size` refuse to size an action from a held price. A held price needs 2 passes in a row, each on a newer Solana slot, to be released. The waiting sandbox action then runs without anyone pressing anything.
+
+| Rule | Passes when |
+|---|---|
+| R1 | the request names a Solana mint |
+| R2 | CoinGecko lists this exact mint, under the expected ticker if one was given |
+| R3 | a CoinGecko mark exists and `last_updated_at` is at most 300 s old |
+| R4 | a Jupiter quote exists, is at most 60 s old and within 150 slots of the chain tip |
+| R5 | mark and quote differ by at most 2.5% |
+
+### Difference from hiding unpriced tokens
+
+A portfolio view that hides a token it cannot price (the demand research for this entry names Jupiter Portfolio; I did not verify that behaviour myself) leaves the agent with a smaller total and no explanation. Price Hold keeps the token visible, shows the held mark, the rule that failed, the evidence, and the last admitted price for display only, and restores the price when checks pass.
+
+## Run it
+
+Requires Node.js 20 or newer. `npm install` fetches one pinned dependency, the official MCP SDK (`@modelcontextprotocol/sdk` 1.32.2, plus `zod` 4.6.7 for its tool schemas). The web app, replay and agent run use none of it.
+
+```bash
+npm install
+cp .env.example .env    # optional; every value may stay empty
+npm test                # 48 tests, no network
+npm run test:ui         # 15 keyboard and reduced-motion checks in headless Chrome (set CHROME_PATH if not found)
+npm run replay          # the seven-step sample as text
+npm run verify          # tests + replay self-check
+npm start               # http://127.0.0.1:4317
+npm run agent           # scheduled agent, live, 35 min by default (-- --minutes 5 for a short one)
+npm run mcp             # MCP server on stdio
+```
+
+The page opens on step 2 of the replay: a held price, the reason, the evidence, and a refused action. "Run next check" walks the rest. "Live" runs the same code against CoinGecko, Jupiter and Solana mainnet for any mint you paste.
+
+## The replay sample
+
+`fixtures/recorded.json` holds seven rounds of real responses recorded on 12 Dec 2026 with `npm run record` (CoinGecko public API, Jupiter lite API, Solana mainnet RPC), for POPCAT, JUP, BONK, plus the CoinGecko 404 for a look-alike PYUSD mint. The replay feeds them through the same agent, policy, ledger and sandbox as live mode, on a clock taken from the recorded timestamps.
+
+Faults are **injected** into the POPCAT responses only, and are labelled "Injected" in the UI, the CLI and the stored decision. Nothing injected is presented as a real incident.
+
+| Step | Data | Result for POPCAT |
+|---|---|---|
+| 1 Clean | recorded | admitted |
+| 2 Corrupt | injected: mark ÷ 1,000 | held, R5; diagnosed as a 10^-3 unit error; "$250 of POPCAT" refused (unguarded it would size 10.1 M tokens against a balance of 42,000) |
+| 3 Conflicting | injected: quote returns 9% more tokens | held, R5 |
+| 4 Unavailable | injected: CoinGecko HTTP 429 | 3 attempts with 0.5 s and 2 s pauses, then held, R3 |
+| 5 Stale | injected: `last_updated_at` 21 min old | held, R3; no on-chain calls spent |
+| 6 Recovering | recorded | all rules pass; still held, 1 of 2 |
+| 7 Recovered | recorded | released; the waiting action runs |
+
+Throughout, JUP and BONK stay admitted, and the look-alike PYUSD mint `8tVe…8RAw` stays held on identity after one call. Wallet balances are invented and simulated.
+
+## Use it from an agent
+
+```bash
+curl http://127.0.0.1:4317/api/v1/price/7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr?symbol=POPCAT
+curl -X POST http://127.0.0.1:4317/api/v1/size -H 'content-type: application/json' \
+  -d '{"mint":"7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr","symbol":"POPCAT","usd":50}'
+```
+
+`POST /api/v1/check` with `{"mint", "ticker"}` returns the same body as the MCP `check_price` tool. `/size` returns the token amount when the price is admitted and HTTP 409 with the reason and no number when it is held. A decision is reused for 30 s, then checked again.
+
+### MCP server
+
+`src/mcp.mjs` is a stdio MCP server built on the official SDK. It wraps the same `LiveGate` object as the HTTP API (`src/gate.mjs`); there is no second copy of the rules.
+
+| Tool | Input | Returns |
+| --- | --- | --- |
+| `check_price` | `mint`, optional `ticker` | `status` `admitted` with `price_usd`, or `held` with `reason`, the failed `rule`, all five rule results and the evidence (CoinGecko mark and `last_updated_at`, Jupiter quote and slot, chain tip, every attempt) |
+| `size_action` | `mint`, `usd`, optional `ticker` | `tokens` and the admitted `price_usd`, or `refused: true` with the `reason` and no price or amount of any kind |
+
+Claude Desktop (`claude_desktop_config.json`) or Cursor (`.cursor/mcp.json`), with your own absolute path:
+
+```json
+{
+  "mcpServers": {
+    "price-hold": {
+      "command": "node",
+      "args": ["/absolute/path/to/price-hold/src/mcp.mjs"],
+      "env": { "COINGECKO_API_KEY": "" }
+    }
+  }
+}
+```
+
+Tested with the SDK's own client, in memory and over real stdio (`test/mcp.test.mjs`). **Not tested inside Claude Desktop or Cursor.**
+
+## The agent run
+
+`npm run agent` starts `src/runner.mjs`: a loop with no language model and no one at the controls. For each token on a watchlist (POPCAT, JUP, BONK and the look-alike PYUSD mint) it plans a $20 sandbox action every 120 s, asks the gate, and runs the action only on an admitted price. A refused action is retried after 30 s, 60 s and 120 s, then given up after 4 attempts; a new one is planned at the next interval.
+
+Every attempt is appended as one JSON line to `data/agent-run.jsonl`: time, input (ticker, mint, USD), verdict, reason, the five rule results, evidence, each tool call, the outcome and the next retry time. The file is only ever appended to.
+
+**The 30-minute live run is not complete.** `evidence/` holds two real but partial live logs against CoinGecko (keyless), Jupiter and Solana mainnet: `agent-run-live-INTERRUPTED-17min.jsonl` (about 17 minutes of work on 12 Dec 2026, 49 attempts, 28 actions run, 21 refused, one hold for CoinGecko rate-limiting that released by itself; the machine was then suspended for hours, so its `run_end` duration is wrong) and `agent-run-live-STOPPED-EARLY.jsonl` (a rerun stopped after 92 seconds). Run `npm run agent` for a full one.
+
+The "Agent run" tab shows `data/agent-run.jsonl` if present, otherwise `evidence/agent-run-live.jsonl` (not shipped yet), labelled with the mode recorded in the log.
+
+## Keyless rate limits
+
+- A good CoinGecko mark is reused for 30 s per mint (`PH_MARK_CACHE_SEC`). The freshness rule still measures age from `last_updated_at`, so a cached mark cannot look newer than it is. Cached evidence is labelled.
+- Concurrent requests for one mint share one check and one CoinGecko call.
+- A failed fetch is never cached.
+- HTTP 429 after 3 attempts produces the reason **CoinGecko rate-limited**, in the rule detail, the API and MCP replies, the explanation ("held: CoinGecko rate-limited") and the agent log. It is never reported as a generic failure or as "not listed".
+
+## How CoinGecko is used
+
+- `GET /coins/solana/contract/{mint}`: identity. The record must name the mint as its Solana contract.
+- `GET /simple/token_price/solana?contract_addresses={mint}&vs_currencies=usd&include_last_updated_at=true`: the mark and its age.
+- With `COINGECKO_API_KEY` set: `GET /onchain/networks/solana/tokens/{mint}` on the pro host with `x-cg-pro-api-key`, as a second identity source. The on-chain record must name the same address, the same ticker and (when present) the same coin id as the coin record, or rule R2 holds. **Tested with mocked responses only; the live keyed path is not tested** (no key was available).
+- Works without a key, which is the default. `COINGECKO_API_KEY` is optional, read by the server only, sent as a header, and never appears in any response or in `public/`.
+- Attribution is shown in the page footer and in API responses.
+
+## How Solana is used
+
+- Solana mainnet RPC `getTokenSupply` for mint decimals (so the quote is scaled from the chain, not a token list) and `getSlot` for the chain tip.
+- Jupiter quote API (`/swap/v1/quote`, USDC in, token out) as the on-chain price observation, with its `contextSlot`.
+- Recovery counts only passes on a newer slot.
+- Read-only. No keypair, no transaction, no swap endpoint. A test fails if signing or sending code appears in `src/`.
+- Keyboard: every control is a native button, link, field or disclosure; focus is kept when the page re-renders. Motion is removed under `prefers-reduced-motion`. `npm run test:ui` checks both in a real browser. **Screen readers were not tested.**
+
+## What is the agent, and what is not
+
+- `src/planner.mjs` chooses the next call from the evidence so far, retries a failed call at most 3 times, skips calls that cannot change the outcome, and stops within a 12-call budget. It is ordinary code, not a language model.
+- `src/policy.mjs` decides. It is a pure function of the evidence.
+- `src/explain.mjs` writes the explanation from a template. With `LLM_API_KEY` set, a model may add a note to an already stored decision; the note is discarded if it cites a number that is not in the evidence. No model output reaches the policy or the ledger's state. **The model path has not been run against a real model** (no key was available).
+
+## Layout
+
+```
+src/tools/     HTTP, live adapters, parsers
+src/planner.mjs, agent.mjs   gather evidence
+src/policy.mjs               rules and state transition
+src/ledger.mjs               decisions, idempotency, what is served
+src/sandbox.mjs              simulated wallet and action
+src/gate.mjs                 live gate: cache, coalescing, check_price, size_action
+src/server.mjs, mcp.mjs      HTTP API and MCP server over the same gate
+src/runner.mjs               scheduled agent run and its log reader
+evidence/                    the shipped live agent-run log
+scripts/ui-check.mjs         keyboard and reduced-motion checks
+src/replay.mjs               replay of recorded responses
+fixtures/                    recorded responses, scenario, tokens
+public/                      UI (no rules, no keys)
+test/                        48 tests
+```
+
+## Limits
+
+- Agreement between two sources at one moment is not proof that a price is right. Both can be wrong together, and a thin pool can be moved.
+- The Jupiter observation is a $100 (or $10) buy. It says nothing about larger sizes.
+- Tokens CoinGecko does not list are always held. That is the intent, and it also means brand-new mints cannot be admitted.
+- The keyless CoinGecko tier rate-limits quickly. Caching reduces calls, but under sustained 429 the price is held with the stated reason, which is safe but not useful. Use a key for regular live use.
+- The mark cache and request coalescing are per process. The web server, the MCP server and the agent run each keep their own cache and ledger.
+- Live decisions are stored in `data/live-ledger.json` on one machine. There are no accounts and no multi-process locking.
+- The server binds to `127.0.0.1` and has no authentication. Do not expose it as is.
+- Research prototype. Not financial advice.
+
+## Screenshots
+
+See `docs/screenshots/`: first screen (desktop, phone, dark), each replay state, the identity hold, duplicate delivery, and live mode (empty, admitted, identity hold, bad input).

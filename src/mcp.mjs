@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+// MCP server over stdio. Two tools, both answered by the same LiveGate the HTTP API uses.
+// stdout belongs to the protocol: nothing else may be printed there.
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import { createLiveGate } from './gate.mjs';
+
+const MINT = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, 'must be a Solana mint address (base58)');
+const reply = (obj, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }], structuredContent: obj, isError });
+
+export function buildMcpServer({ gate }) {
+  const server = new McpServer({ name: 'price-hold', version: '0.2.0' });
+
+  server.registerTool('check_price', {
+    title: 'Check a Solana token price',
+    description: 'Checks the CoinGecko price of a Solana token against an independent on-chain Jupiter quote. Returns status "admitted" with price_usd, or status "held" with the reason, the rule that failed and the evidence. A held price has price_usd null and must not be used. Read-only.',
+    inputSchema: { mint: MINT.describe('Solana mint address of the token'), ticker: z.string().regex(/^[\w.$-]{1,20}$/).optional().describe('Ticker you expect this mint to be, e.g. POPCAT. A mismatch is a hold.') },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  }, async ({ mint, ticker }) => {
+    const r = await gate.checkPrice({ mint, ticker });
+    return reply(r, Boolean(r.error));
+  });
+
+  server.registerTool('size_action', {
+    title: 'Size an action in tokens',
+    description: 'Converts a USD amount into a token amount, using only an admitted price. If the price is held it returns refused: true with the reason and no price or amount; do not size the action from any other number. Read-only: it signs and sends nothing.',
+    inputSchema: { mint: MINT.describe('Solana mint address of the token'), usd: z.number().positive().finite().describe('USD value of the action'), ticker: z.string().regex(/^[\w.$-]{1,20}$/).optional().describe('Ticker you expect this mint to be') },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  }, async ({ mint, usd, ticker }) => {
+    const r = await gate.sizeAction({ mint, usd, ticker });
+    return reply(r, Boolean(r.error));
+  });
+
+  return server;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { loadDotEnv } = await import('./server.mjs');
+  loadDotEnv();
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const { gate } = createLiveGate({ ledgerFile: process.env.PH_MCP_LEDGER || join(root, 'data', 'mcp-ledger.json') });
+  await buildMcpServer({ gate }).connect(new StdioServerTransport());
+  console.error('price-hold MCP server ready on stdio');
+}

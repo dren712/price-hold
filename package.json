@@ -1,0 +1,25 @@
+{
+  "name": "price-hold",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Quarantines stale or conflicting Solana token prices and releases them only when independent checks agree.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "replay": "node scripts/replay-cli.mjs",
+    "record": "node scripts/record.mjs",
+    "agent": "node scripts/agent-run.mjs",
+    "mcp": "node src/mcp.mjs",
+    "test:ui": "node scripts/ui-check.mjs",
+    "verify": "node --test test/*.test.mjs && node scripts/replay-cli.mjs --check"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}
