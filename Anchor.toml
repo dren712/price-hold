@@ -1,0 +1,19 @@
+[toolchain]
+anchor_version = "0.31.1"
+
+[programs.localnet]
+price_hold = "57XxNGyn31FxS5s7C2WXPGJp1jchtBQKvuFM2PpPB1Sk"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.private/price-hold/fork-payer.json"
+
+[scripts]
+test = "node --test tests/price-hold.test.mjs"
+
+[test.validator]
+bind_address = "127.0.0.1"
+url = "https://api.mainnet-beta.solana.com"
+
+[[test.validator.clone]]
+address = "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"

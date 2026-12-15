@@ -3,3 +3,6 @@ node_modules/
 data/
 *.log
 *.zip
+/target/
+/.anchor/
+*-keypair.json

@@ -119,9 +119,9 @@ export async function createHandler({ env = process.env, providers, hostedReplay
     const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
     try {
       if (hostedReplay && url.pathname === '/api/mcp') {
-        const { buildMcpServer } = await import('./mcp.mjs');
+        const { buildMcpServer, createOnChainGate } = await import('./mcp.mjs');
         const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
-        const server = buildMcpServer({ gate: requestGate(), hosted: true });
+        const server = buildMcpServer({ hosted: true, getGate: createOnChainGate({ env, providers: live }) ?? requestGate });
         await server.connect(transport);
         try {
           const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;

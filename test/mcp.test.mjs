@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { buildMcpServer } from '../src/mcp.mjs';
 import { createLiveGate } from '../src/gate.mjs';
+import { createOnChainGate } from '../src/onchain-policy.mjs';
 import { fakeProviders, MINT, LOOKALIKE } from './helpers.mjs';
 
 async function connect(opts) {
@@ -64,6 +67,68 @@ test('MCP rejects bad input before any provider call', async () => {
     assert.equal(r.isError, true);
   }
   assert.equal(Object.keys(f.count).length, 0);
+});
+
+test('a configured MCP reads current policy limits and fails closed if the account is invalid', async (t) => {
+  const f = fakeProviders();
+  const data = Buffer.alloc(63);
+  createHash('sha256').update('account:Policy').digest().copy(data, 0, 0, 8);
+  data.writeUInt32LE(60, 40);
+  data.writeUInt16LE(100, 44);
+  data.writeBigUInt64LE(5000n, 46);
+  const program = '57XxNGyn31FxS5s7C2WXPGJp1jchtBQKvuFM2PpPB1Sk';
+  let owner = program;
+  const requests = [];
+  const http = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    requests.push(JSON.parse(body));
+    res.end(JSON.stringify({ result: { value: { owner, executable: false, data: [data.toString('base64'), 'base64'] } } }));
+  });
+  await new Promise((resolve) => http.listen(0, '127.0.0.1', resolve));
+  t.after(() => http.close());
+  const env = {
+    PRICE_HOLD_POLICY: MINT, PRICE_HOLD_POLICY_RPC_URL: `http://127.0.0.1:${http.address().port}`,
+  };
+  const getGate = createOnChainGate({ env, providers: f.providers });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const server = buildMcpServer({ getGate });
+  const client = new Client({ name: 'policy-test', version: '0' });
+  await server.connect(a);
+  await client.connect(b);
+  t.after(() => client.close());
+  const call = (name, args = {}) => client.callTool({ name, arguments: { mint: MINT, ...args } });
+  const limited = (await call('size_action', { usd: 50.01 })).structuredContent;
+  assert.equal(limited.rule, 'R6');
+  assert.equal(limited.refused, true);
+  for (const k of ['price_usd', 'tokens', 'usd']) assert.ok(!(k in limited));
+  assert.equal(Object.keys(f.count).length, 0);
+  assert.equal((await call('size_action', { usd: 50 })).structuredContent.refused, false);
+  data.writeUInt32LE(1, 40);
+  assert.equal((await call('check_price')).structuredContent.rule, 'R3');
+  data.writeUInt32LE(60, 40);
+  f.state.markUsd = 0.0255;
+  assert.equal((await call('check_price')).structuredContent.rule, 'R5');
+  owner = MINT;
+  const unavailable = await call('size_action', { usd: 1 });
+  assert.equal(unavailable.isError, true);
+  assert.match(unavailable.structuredContent.error, /no price decision was issued/);
+  assert.equal(requests.length, 5);
+  assert.ok(requests.every(({ method, params }) => method === 'getAccountInfo' && params[0] === MINT));
+
+  owner = program;
+  data.writeBigUInt64LE(25_000n, 46);
+  f.state.markUsd = 0.025;
+  const [c, d] = InMemoryTransport.createLinkedPair();
+  const hosted = new Client({ name: 'hosted-policy-test', version: '0' });
+  await buildMcpServer({ hosted: true, getGate: createOnChainGate({ env, providers: f.providers }) }).connect(c);
+  await hosted.connect(d);
+  t.after(() => hosted.close());
+  const { attempts } = (await hosted.callTool({ name: 'demo_size_action', arguments: {} })).structuredContent;
+  assert.equal(attempts[0].rule, 'R2');
+  assert.match(attempts[1].reason, /passing, not yet released/);
+  assert.equal(attempts[2].refused, false);
+  assert.equal(requests.length, 6, 'the hosted demo uses one confirmed policy snapshot for all attempts');
 });
 
 test('the stdio server starts, speaks only protocol on stdout, and lists its tools', async () => {

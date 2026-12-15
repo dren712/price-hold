@@ -133,8 +133,51 @@ The "Agent run" tab shows `data/agent-run.jsonl` if present, otherwise `evidence
 - Solana mainnet RPC `getTokenSupply` for mint decimals (so the quote is scaled from the chain, not a token list) and `getSlot` for the chain tip.
 - Jupiter quote API (`/swap/v1/quote`, USDC in, token out) as the on-chain price observation, with its `contextSlot`.
 - Recovery counts only passes on a newer slot.
-- Read-only. No keypair, no transaction, no swap endpoint. A test fails if signing or sending code appears in `src/`.
+- The app and MCP tools are read-only: no keypair, no transaction, no swap endpoint. The separate operator script below can sign policy and log instructions, not trades.
 - Keyboard: every control is a native button, link, field or disclosure; focus is kept when the page re-renders. Motion is removed under `prefers-reduced-motion`. `npm run test:ui` checks both in a real browser. **Screen readers were not tested.**
+
+### Anchor policy and decision log
+
+**On-chain:** [`programs/price_hold`](programs/price_hold) stores one policy PDA per owner. The owner sets the maximum age in seconds, divergence in basis points, and action notional in USD cents with `init_policy` and `update_policy`. Only that signer can append `record_decision` entries. Each entry uses the policy and its counter as PDA seeds and records the SPL mint, allow/refuse, rule ID, validator slot, and a 32-byte prices hash. It also emits `DecisionRecorded`. Rule `0` means allow, `1`–`5` match R1–R5, and `6` is the notional cap.
+
+**Off-chain:** The MCP guard still checks identity and compares CoinGecko to the Jupiter quote. Set `PRICE_HOLD_POLICY` to the policy PDA in the stdio process or hosted MCP environment; the guard reads it at confirmed commitment for each tool call. It uses the policy age for both observations, the divergence for R5, and the notional cap for sizing. Without the variable, existing configuration applies. If the configured account cannot be read or validated, the tool returns an error rather than using defaults. `PRICE_HOLD_POLICY_RPC_URL` defaults to devnet and is separate from the mainnet price-evidence RPC. The program checks that the supplied mint is an initialized SPL Token or Token-2022 mint; it does **not** check ticker identity, fetch prices, recompute the owner's decision, or enforce swaps. The MCP tools do not automatically write to the log.
+
+#### Mainnet fork
+
+A local `solana-test-validator` (Agave 2.3.13) cloned the real [POPCAT mint](https://solscan.io/token/7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr) from mainnet. The cloned mint's account data matched the mainnet bytes (SHA-256 `9bf84997cf3a1db033cba338dbb164b96a00d0ef446a7ae636919c98bf61346c`). Anchor integration tests passed **6/6** there, including authorization, invalid limits and records, and real allow/refuse accounts plus their events. The demo recorded an R5 refusal for **synthetic** prices; only the mint came from mainnet. Both signatures are local-only, not public explorer links.
+
+| Fork output | Value |
+| --- | --- |
+| Local program | `57XxNGyn31FxS5s7C2WXPGJp1jchtBQKvuFM2PpPB1Sk` |
+| `init_policy` transaction | `5c6SAmrEBhEoXHDGAGYo1VKqFoPML1bA8ZLMnb8RP2xyzk55Hb7a7JM9R4q1MbjGu7SkSvNVuLbmAwU5GDYw9QUr` |
+| `record_decision` transaction | `2Myry3JnRNu1YsPGXqxH7a8wMKvUeFZ4GXdXUy5cyxKeEhoYGH27sS5ZUNb1ffsGXnZuwq5U8wbaNgoiTcTEWQeP` |
+| Decision PDA / local slot | `AtPuaUzZmFoijzK8qZNz3gJXoNytWrkKTxBKcREcwNj` / `150` |
+| Prices hash | `9453bb319393b92d7a34d834106549ddc2ecd75103b4b224269e5fcdc1d62116` |
+
+To reproduce with Anchor CLI 0.31.1, Agave 2.3.13, and Node.js, build and start a local validator (generate a throwaway fork payer outside git first):
+
+```sh
+npm ci --prefix migrations
+mkdir -p target/idl
+cargo build-sbf --tools-version v1.54 -- --locked
+anchor idl build -p price_hold -o target/idl/price_hold.json -- --locked
+FORK_WALLET="$HOME/.private/price-hold/fork-payer.json"
+solana-test-validator --bind-address 127.0.0.1 --ledger target/mainnet-fork \
+  --url mainnet-beta --clone 7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr \
+  --bpf-program 57XxNGyn31FxS5s7C2WXPGJp1jchtBQKvuFM2PpPB1Sk target/deploy/price_hold.so \
+  --mint "$(solana-keygen pubkey "$FORK_WALLET")"
+```
+
+With the validator running:
+
+```sh
+export ANCHOR_WALLET="$HOME/.private/price-hold/fork-payer.json"
+export ANCHOR_PROVIDER_URL=http://127.0.0.1:8899
+anchor test --skip-build --skip-deploy --skip-local-validator --provider.wallet "$ANCHOR_WALLET"
+node migrations/record-decision.mjs
+```
+
+**Devnet:** Program and recorded decision links are pending deployment. Nothing is deployed to real mainnet.
 
 ## What is the agent, and what is not
 

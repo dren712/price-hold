@@ -75,11 +75,15 @@ export class LiveGate {
   }
 
   /** size_action: how many tokens is `usd` worth? Answers only from an admitted price. */
-  async sizeAction({ mint, usd, ticker }) {
+  async sizeAction({ mint, usd, ticker }, { reuseCheckedPrice = false } = {}) {
     const bad = validateRequest({ mint, symbol: ticker || undefined });
     if (bad) return { error: bad };
     if (typeof usd !== 'number' || !Number.isFinite(usd) || !(usd > 0)) return { error: 'usd must be a positive number' };
-    const served = await this.price({ mint, symbol: ticker || undefined });
+    if (this.cfg.maxNotionalUsd !== undefined && usd > this.cfg.maxNotionalUsd) {
+      return { refused: true, mint, status: 'held', reason: 'action exceeds the on-chain policy notional limit', rule: 'R6',
+        advice: 'Do not size this action. Use a smaller notional.' };
+    }
+    const served = reuseCheckedPrice ? this.ledger.served(mint) : await this.price({ mint, symbol: ticker || undefined });
     if (!served.usable) {
       // A refusal carries the reason and nothing an agent could size from: no price, no amount.
       return { refused: true, mint, status: 'held', reason: served.cause, rule: served.causeRule, held_since: iso(served.heldSince),
@@ -119,8 +123,8 @@ export function describeDecision(e, served) {
 }
 
 /** Build the live gate from the environment. Keys stay in this process. */
-export function createLiveGate({ env = process.env, ledgerFile = null, providers } = {}) {
-  const cfg = loadConfig({}, env);
+export function createLiveGate({ env = process.env, ledgerFile = null, providers, overrides = {} } = {}) {
+  const cfg = loadConfig(overrides, env);
   const live = providers ?? liveProviders({ env, timeoutMs: cfg.requestTimeoutMs });
   return { cfg, providers: live, gate: new LiveGate({ cfg, ledger: new Ledger({ cfg, file: ledgerFile }), providers: live }) };
 }
