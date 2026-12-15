@@ -45,7 +45,7 @@ export function buildMcpServer({ gate, hosted = false, getGate = () => gate }) {
           await new Promise((resolve) => setTimeout(resolve, 800));
         }
       }
-      return reply({ mode: 'live', simulated: true, attempts });
+      return reply({ mode: 'live', simulated: true, attempts, ...(gate.policy ? { policy: gate.policy } : {}) });
     }));
     return server;
   }

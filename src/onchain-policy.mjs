@@ -41,6 +41,7 @@ export function createOnChainGate({ env = process.env, providers } = {}) {
             agreementPct: maxDivergenceBps / 100, maxNotionalUsd: Number(maxNotionalCents) / 100,
             serveTtlSec: 0,
           } });
+          gate.policy = { address: account, maxStalenessSec, maxDivergenceBps, maxNotionalUsd: Number(maxNotionalCents) / 100 };
           current = { key, gate };
         }
         return current.gate;

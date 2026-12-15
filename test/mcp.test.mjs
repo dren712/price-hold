@@ -129,6 +129,8 @@ test('a configured MCP reads current policy limits and fails closed if the accou
   assert.match(attempts[1].reason, /passing, not yet released/);
   assert.equal(attempts[2].refused, false);
   assert.equal(requests.length, 6, 'the hosted demo uses one confirmed policy snapshot for all attempts');
+  const { policy } = (await hosted.callTool({ name: 'demo_size_action', arguments: {} })).structuredContent;
+  assert.deepEqual(policy, { address: MINT, maxStalenessSec: 60, maxDivergenceBps: 100, maxNotionalUsd: 250 });
 });
 
 test('the stdio server starts, speaks only protocol on stdout, and lists its tools', async () => {

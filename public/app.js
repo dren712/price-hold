@@ -235,9 +235,11 @@ function action(v) {
 
 function liveApi(v) {
   if (v.isolated) {
+    const policy = state.mcp?.policy;
     return `<h2>Live agent action</h2><div class="panel act"><div class="big">Ask before you size</div>
     <p>The hosted MCP demo starts with a deliberately wrong ticker for the POPCAT mint, then corrects it. Live providers and the usual recovery rules decide if it can size a simulated $250 action. Nothing is signed or sent.</p>
     <button type="button" id="mcp-demo" data-act="mcp" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Working…' : 'Run live MCP demo'}</button>
+    ${policy ? `<p><a href="https://solscan.io/account/${encodeURIComponent(policy.address)}?cluster=devnet">On-chain policy · Devnet</a>: ${esc(policy.maxStalenessSec)} s max age · ${esc(policy.maxDivergenceBps)} bps max divergence · $${esc(policy.maxNotionalUsd)} cap.</p>` : ''}
     <ol aria-live="polite">${(state.mcp?.attempts ?? []).map((a) => `<li><strong>${a.refused ? 'Refused' : 'Allowed'}</strong> · expected ${esc(a.expectedTicker)} · ${a.refused ? esc(a.reason) : `${qty(a.tokens)} POPCAT at ${price(a.price_usd)}`}${a.slot ? ` · slot ${a.slot}` : ''}</li>`).join('')}</ol></div>`;
   }
   const m = state.mint ?? v.rows[0].mint;
