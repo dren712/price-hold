@@ -42,6 +42,7 @@ const load = () => run(async () => take(await api(state.mode === 'agent' ? '/api
 
 function setMode(mode) {
   state.mode = mode; state.resubmit = null; document.body.dataset.mode = mode;
+  $('network').textContent = mode === 'live' ? 'Solana mainnet reads' : 'Recorded mainnet data';
   $('mode-replay').setAttribute('aria-pressed', String(mode === 'replay'));
   $('mode-live').setAttribute('aria-pressed', String(mode === 'live'));
   $('mode-agent').setAttribute('aria-pressed', String(mode === 'agent'));
