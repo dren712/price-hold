@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createApp } from '../src/server.mjs';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { fakeProviders } from './helpers.mjs';
 
 const MINT = '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr';
 const SECRET = 'CG-test-secret-value';
@@ -60,6 +63,35 @@ test('hosted replay makes each browser step independent and refuses stateless li
     assert.equal((await call('live/check', { mint: 'invalid' })).status, 400);
     assert.equal((await call('v1/size', { mint: MINT, usd: 50 })).status, 503);
   } finally { server.close(); }
+});
+
+test('hosted MCP demo refuses the ticker mismatch, waits for recovery, and sizes only after release', async () => {
+  const fake = fakeProviders();
+  const server = await createApp({ hostedReplay: true, providers: fake.providers, dataFile: null });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const client = new Client({ name: 'hosted-test', version: '0' });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.address().port}/api/mcp`)));
+    assert.deepEqual((await client.listTools()).tools.map(({ name }) => name), ['demo_size_action']);
+    const result = (await client.callTool({ name: 'demo_size_action' })).structuredContent;
+    assert.equal(result.mode, 'live');
+    assert.equal(result.simulated, true);
+    const [wrong, first, second] = result.attempts;
+    assert.equal(wrong.rule, 'R2');
+    assert.equal(wrong.refused, true);
+    assert.equal(first.refused, true);
+    assert.match(first.reason, /passing, not yet released/);
+    assert.equal('tokens' in first || 'tokens' in wrong, false);
+    assert.equal(second.refused, false);
+    assert.equal(second.tokens, 10000);
+    assert.ok(second.slot > first.slot);
+    fake.state.markUsd = 0.000025;
+    const again = (await client.callTool({ name: 'demo_size_action' })).structuredContent;
+    assert.ok(again.attempts.every((a) => a.refused));
+  } finally {
+    await client.close();
+    server.close();
+  }
 });
 
 test('live gate: size is served when admitted, refused with 409 when held, and recovers; no key leaks', async () => {

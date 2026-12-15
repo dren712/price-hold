@@ -15,6 +15,7 @@ import { validateRequest } from './policy.mjs';
 import { llmConfigured, llmNote } from './explain.mjs';
 import { TOKENS } from '../fixtures/tokens.mjs';
 import { STEPS, OPENING_STEP } from '../fixtures/scenario.mjs';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -117,6 +118,16 @@ export async function createHandler({ env = process.env, providers, hostedReplay
     const url = new URL(req.url, 'http://localhost');
     const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
     try {
+      if (hostedReplay && url.pathname === '/api/mcp') {
+        const { buildMcpServer } = await import('./mcp.mjs');
+        const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+        const server = buildMcpServer({ gate: requestGate(), hosted: true });
+        await server.connect(transport);
+        try {
+          const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+          return await transport.handleRequest(req, res, body);
+        } finally { await server.close(); }
+      }
       if (hostedReplay && url.pathname === '/api/note') {
         return send(503, { error: 'Notes require persistent decision history.' });
       }

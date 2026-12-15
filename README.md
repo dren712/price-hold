@@ -101,6 +101,8 @@ Claude Desktop (`claude_desktop_config.json`) or Cursor (`.cursor/mcp.json`), wi
 
 Tested with the SDK's own client, in memory and over real stdio (`test/mcp.test.mjs`). **Not tested inside Claude Desktop or Cursor.**
 
+The public [live demo](https://price-hold-long-tail.vercel.app/?mode=live) also exposes a read-only Streamable HTTP MCP endpoint at `/api/mcp`. Its `demo_size_action` tool asks for simulated $250 POPCAT sizing, first with an intentionally wrong ticker and then with the correct one. Checks use live providers and an isolated ledger for that call. If live evidence still fails or the quote slot does not advance, the demo can end held instead of forcing a release. No funds move.
+
 ## The agent run
 
 `npm run agent` starts `src/runner.mjs`: a loop with no language model and no one at the controls. For each token on a watchlist (POPCAT, JUP, BONK and the look-alike PYUSD mint) it plans a $20 sandbox action every 120 s, asks the gate, and runs the action only on an admitted price. A refused action is retried after 30 s, 60 s and 120 s, then given up after 4 attempts; a new one is planned at the next interval.

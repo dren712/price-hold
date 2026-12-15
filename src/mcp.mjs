@@ -7,12 +7,39 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { createLiveGate } from './gate.mjs';
+import { HERO } from '../fixtures/tokens.mjs';
 
 const MINT = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, 'must be a Solana mint address (base58)');
 const reply = (obj, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }], structuredContent: obj, isError });
 
-export function buildMcpServer({ gate }) {
+export function buildMcpServer({ gate, hosted = false }) {
   const server = new McpServer({ name: 'price-hold', version: '0.2.0' });
+
+  if (hosted) {
+    server.registerTool('demo_size_action', {
+      title: 'Test live action sizing and recovery',
+      description: 'Read-only $250 POPCAT demo. Checks an intentionally incorrect ticker, then the correct ticker against live providers. A private ledger exists only for this call. No transaction is signed or sent.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    }, async () => {
+      const { mint, symbol: ticker } = HERO;
+      const check = async (expectedTicker) => {
+        const decision = await gate.checkPrice({ mint, ticker: expectedTicker });
+        return { expectedTicker, slot: decision.evidence.jupiter_quote?.slot ?? null, ...await gate.sizeAction({ mint, usd: 250, ticker: expectedTicker }) };
+      };
+      const attempts = [await check('BONK')];
+      if (attempts[0].refused) {
+        for (let i = 0; i < 4; i++) {
+          const result = await check(ticker);
+          attempts.push(result);
+          if (!result.refused || result.rule) break;
+          await new Promise((resolve) => setTimeout(resolve, 800));
+        }
+      }
+      return reply({ mode: 'live', simulated: true, attempts });
+    });
+    return server;
+  }
 
   server.registerTool('check_price', {
     title: 'Check a Solana token price',

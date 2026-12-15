@@ -1,7 +1,7 @@
 // Renders what the server decided. No rule, threshold or key lives in this file.
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const state = { mode: ['live', 'agent'].includes(new URLSearchParams(location.search).get('mode')) ? new URLSearchParams(location.search).get('mode') : 'replay', view: null, mint: null, seq: null, busy: false, error: null, resubmit: null };
+const state = { mode: ['live', 'agent'].includes(new URLSearchParams(location.search).get('mode')) ? new URLSearchParams(location.search).get('mode') : 'replay', view: null, mint: null, seq: null, busy: false, error: null, resubmit: null, mcp: null };
 
 const price = (n) => {
   if (n === null || n === undefined) return 'no price';
@@ -88,7 +88,7 @@ function paint() {
   }
   $('modeline').innerHTML = v.mode === 'replay'
     ? `<span class="pill real">Replay</span> Real responses recorded ${esc(stamp(v.recordedAt))}. Injected faults are labelled. Wallet balances are simulated.`
-    : `<span class="pill real">Live</span> Checks call CoinGecko, Jupiter and Solana mainnet now. Read-only. ${v.isolated ? 'This hosted check does not retain decision history. Sizing and automatic recovery require the local MCP server.' : `CoinGecko key: ${esc(v.coingeckoKey)}.`}`;
+    : `<span class="pill real">Live</span> Checks call CoinGecko, Jupiter and Solana mainnet now. Read-only. ${v.isolated ? 'Hosted checks are isolated. The MCP demo keeps recovery history for one run only.' : `CoinGecko key: ${esc(v.coingeckoKey)}.`}`;
   const form = $('liveform'); const keep = form ? { mint: form.mint.value, symbol: form.symbol.value } : null;
   $('controls').innerHTML = v.mode === 'replay' ? replayControls(v) : liveControls(v);
   if (keep && $('liveform')) { $('liveform').mint.value = keep.mint; $('liveform').symbol.value = keep.symbol; }
@@ -234,6 +234,12 @@ function action(v) {
 }
 
 function liveApi(v) {
+  if (v.isolated) {
+    return `<h2>Live agent action</h2><div class="panel act"><div class="big">Ask before you size</div>
+    <p>The hosted MCP demo starts with a deliberately wrong ticker for the POPCAT mint, then corrects it. Live providers and the usual recovery rules decide if it can size a simulated $250 action. Nothing is signed or sent.</p>
+    <button type="button" id="mcp-demo" data-act="mcp" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Working…' : 'Run live MCP demo'}</button>
+    <ol aria-live="polite">${(state.mcp?.attempts ?? []).map((a) => `<li><strong>${a.refused ? 'Refused' : 'Allowed'}</strong> · expected ${esc(a.expectedTicker)} · ${a.refused ? esc(a.reason) : `${qty(a.tokens)} POPCAT at ${price(a.price_usd)}`}${a.slot ? ` · slot ${a.slot}` : ''}</li>`).join('')}</ol></div>`;
+  }
   const m = state.mint ?? v.rows[0].mint;
   return `<h2>Use it from your agent</h2><div class="panel act"><div class="big">Ask before you size</div>
   <p>Your agent calls the local gate, not CoinGecko. A held price returns HTTP 409 and no number.</p>
@@ -284,6 +290,17 @@ document.addEventListener('click', async (ev) => {
   if (act === 'reset') return run(async () => { state.resubmit = null; take(await api('/api/replay/reset', {})); });
   if (act === 'resubmit') return run(async () => { const r = await api('/api/replay/resubmit', { step: state.view.step }); state.resubmit = r.resubmit; take(r, { follow: false }); });
   if (act === 'clear') return run(async () => take(await api('/api/live/clear', {})));
+  if (act === 'mcp') return run(async () => {
+    state.mcp = null;
+    const response = await fetch('/api/mcp', {
+      method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'demo_size_action', arguments: {} } }),
+      signal: AbortSignal.timeout(55000),
+    });
+    const { result } = await response.json();
+    if (!response.ok || result?.isError || !result?.structuredContent) throw new Error('Live MCP demo unavailable. Try again.');
+    state.mcp = result.structuredContent;
+  });
   if (act === 'note') return run(async () => { await api('/api/note', { mode: state.mode, seq: state.seq }); take(await api(`/api/${state.mode}`), { follow: false }); });
 });
 document.addEventListener('submit', (ev) => {
