@@ -1,6 +1,8 @@
 # Price Hold
 
-**One price source is never enough.** Price Hold sits between CoinGecko and a Solana agent. It admits a token's price only when a fresh, independent on-chain observation (a Jupiter quote) agrees with the CoinGecko mark. Otherwise it holds the price, refuses any action sized from it, and releases it on its own once checks agree again. Every decision is stored with its sources, timestamps and the rule that decided it.
+Price Hold helps developers stop an automated tool from using a bad token price. It checks that the token is the one requested, that the price is recent, and that an independent Jupiter quote agrees with the CoinGecko price. When a check fails, it withholds the amount rather than guessing. A held price needs two passing checks on advancing Solana slots before it can be used again.
+
+[Try the recorded replay](https://price-hold-long-tail.vercel.app) · [Run the hosted live check](https://price-hold-long-tail.vercel.app/?mode=live)
 
 Entry for the AI Agents track of the CoinGecko x Superteam "Long Tail" hackathon. Price data by [CoinGecko](https://www.coingecko.com/en/api).
 
@@ -37,8 +39,8 @@ Requires Node.js 20 or newer. `npm install` fetches one pinned dependency, the o
 ```bash
 npm install
 cp .env.example .env    # optional; every value may stay empty
-npm test                # 48 tests, no network
-npm run test:ui         # 15 keyboard and reduced-motion checks in headless Chrome (set CHROME_PATH if not found)
+npm test                # offline tests
+npm run test:ui         # browser checks in headless Chrome (set CHROME_PATH if needed)
 npm run replay          # the seven-step sample as text
 npm run verify          # tests + replay self-check
 npm start               # http://127.0.0.1:4317
@@ -183,7 +185,7 @@ Program ID: [`57XxNGyn31FxS5s7C2WXPGJp1jchtBQKvuFM2PpPB1Sk`](https://solscan.io/
 
 The [`record_decision` transaction](https://solscan.io/tx/4oXXVGYUjynagsodo8PNLdruFeqJsGKdwdWgEgiceNcHep2qdSr52UbveGd4QJzNmz6nyWw72nmb57xDtbt63Lq2?cluster=devnet) logged an R5 refusal for synthetic prices against the initialized [devnet USDC mint](https://solscan.io/token/4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU?cluster=devnet) at slot `533470134`. It did not trade or move tokens. All three transactions finalized on devnet; nothing was deployed to real mainnet.
 
-To use this policy from MCP, set `PRICE_HOLD_POLICY=DvSF9EU1Gowf52jN4K9dPNWZMfCJsCVw84TNBwNphHH8`. The account sets a 60-second age limit, 250 bps divergence, and a $250 notional cap. The hosted demo does not use this policy unless its deployment environment opts in.
+The hosted demo reads this policy and shows its limits: prices may be at most **60 seconds old**, sources may differ by at most **2.5%**, and the simulated action is capped at **$250**. To use the same public account locally, set `PRICE_HOLD_POLICY=DvSF9EU1Gowf52jN4K9dPNWZMfCJsCVw84TNBwNphHH8` and `PRICE_HOLD_POLICY_RPC_URL=https://api.devnet.solana.com`. The live price check and the separate devnet decision-log transaction both move no funds.
 
 ## What is the agent, and what is not
 
@@ -210,7 +212,9 @@ public/                      UI (no rules, no keys)
 test/                        48 tests
 ```
 
-## Limits
+## Security and limits
+
+- Keep provider credentials in the server environment or a private local `.env` file. The hosted example exposes a read-only tool for simulated sizing, not a wallet or a trading endpoint.
 
 - Agreement between two sources at one moment is not proof that a price is right. Both can be wrong together, and a thin pool can be moved.
 - The Jupiter observation is a $100 (or $10) buy. It says nothing about larger sizes.
