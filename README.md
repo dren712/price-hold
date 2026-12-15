@@ -144,26 +144,26 @@ The "Agent run" tab shows `data/agent-run.jsonl` if present, otherwise `evidence
 
 #### Mainnet fork
 
-A local `solana-test-validator` (Agave 2.3.13) cloned the real [POPCAT mint](https://solscan.io/token/7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr) from mainnet. The cloned mint's account data matched the mainnet bytes (SHA-256 `9bf84997cf3a1db033cba338dbb164b96a00d0ef446a7ae636919c98bf61346c`). Anchor integration tests passed **6/6** there, including authorization, invalid limits and records, and real allow/refuse accounts plus their events. The demo recorded an R5 refusal for **synthetic** prices; only the mint came from mainnet. Both signatures are local-only, not public explorer links.
+A local `solana-test-validator` (Agave 4.5.0) cloned the real [POPCAT mint](https://solscan.io/token/7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr) from mainnet. The cloned mint's account data matched the mainnet bytes (SHA-256 `9bf84997cf3a1db033cba338dbb164b96a00d0ef446a7ae636919c98bf61346c`). Anchor integration tests passed **6/6** there using the same SBPF v3 build deployed to devnet. The tests cover authorization, invalid limits and records, and allow/refuse accounts and events. The demo recorded an R5 refusal for **synthetic** prices; only the mint came from mainnet. These signatures are local-only, not public explorer links.
 
 | Fork output | Value |
 | --- | --- |
 | Local program | `57XxNGyn31FxS5s7C2WXPGJp1jchtBQKvuFM2PpPB1Sk` |
-| `init_policy` transaction | `5c6SAmrEBhEoXHDGAGYo1VKqFoPML1bA8ZLMnb8RP2xyzk55Hb7a7JM9R4q1MbjGu7SkSvNVuLbmAwU5GDYw9QUr` |
-| `record_decision` transaction | `2Myry3JnRNu1YsPGXqxH7a8wMKvUeFZ4GXdXUy5cyxKeEhoYGH27sS5ZUNb1ffsGXnZuwq5U8wbaNgoiTcTEWQeP` |
-| Decision PDA / local slot | `AtPuaUzZmFoijzK8qZNz3gJXoNytWrkKTxBKcREcwNj` / `150` |
+| `init_policy` transaction | `4LkchKyvTWQYe9E8BvkEpLs2r77Meb6ggnKy6VQND6KJto9MzMM737UAn2nbadVtJhLNmjSGtCQAi4vDxpqLMZqM` |
+| `record_decision` transaction | `uxrZp6u5kMoPeSi2VZtFvtDsZxYuujoq7a8TRdhedwRuQuz4FkSBHtEbSEPpHaeAwzN9ycCXcs7mf3SqCpXiG3D` |
+| Decision PDA / local slot | `AtPuaUzZmFoijzK8qZNz3gJXoNytWrkKTxBKcREcwNj` / `136` |
 | Prices hash | `9453bb319393b92d7a34d834106549ddc2ecd75103b4b224269e5fcdc1d62116` |
 
-To reproduce with Anchor CLI 0.31.1, Agave 2.3.13, and Node.js, build and start a local validator (generate a throwaway fork payer outside git first):
+To reproduce, use Anchor CLI 0.31.1, Agave 4.5.0, a `cargo-build-sbf` that supports `--arch v3` (the one bundled with Agave 2.3.13 was used here), and Node.js. Generate a throwaway fork payer outside git first:
 
 ```sh
 npm ci --prefix migrations
 mkdir -p target/idl
-cargo build-sbf --tools-version v1.54 -- --locked
+cargo build-sbf --arch v3 --tools-version v1.54 -- --locked
 anchor idl build -p price_hold -o target/idl/price_hold.json -- --locked
 FORK_WALLET="$HOME/.private/price-hold/fork-payer.json"
 solana-test-validator --bind-address 127.0.0.1 --ledger target/mainnet-fork \
-  --url mainnet-beta --clone 7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr \
+  --url mainnet --clone 7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr \
   --bpf-program 57XxNGyn31FxS5s7C2WXPGJp1jchtBQKvuFM2PpPB1Sk target/deploy/price_hold.so \
   --mint "$(solana-keygen pubkey "$FORK_WALLET")"
 ```
@@ -177,7 +177,13 @@ anchor test --skip-build --skip-deploy --skip-local-validator --provider.wallet 
 node migrations/record-decision.mjs
 ```
 
-**Devnet:** Program and recorded decision links are pending deployment. Nothing is deployed to real mainnet.
+#### Devnet
+
+Program ID: [`57XxNGyn31FxS5s7C2WXPGJp1jchtBQKvuFM2PpPB1Sk`](https://solscan.io/account/57XxNGyn31FxS5s7C2WXPGJp1jchtBQKvuFM2PpPB1Sk?cluster=devnet). See the [deployment transaction](https://solscan.io/tx/3Kk3saNrQa4BezWqZiTfhZGDY4Uw4YA6gAP2LtHd8bE4e1AWdbjEnAKeLPieVQk7P4tBa9DwYaQDvtX6zzRXFA9a?cluster=devnet) and [`init_policy`](https://solscan.io/tx/65ojLayXbn4jZo24JraB1g22q7zy3MZAAgw93yZATK5KYssMyYwGFRCd1qNBGmDb7hE2HxK1jdgYZemKpZx6Huqj?cluster=devnet) for the [policy PDA](https://solscan.io/account/DvSF9EU1Gowf52jN4K9dPNWZMfCJsCVw84TNBwNphHH8?cluster=devnet).
+
+The [`record_decision` transaction](https://solscan.io/tx/4oXXVGYUjynagsodo8PNLdruFeqJsGKdwdWgEgiceNcHep2qdSr52UbveGd4QJzNmz6nyWw72nmb57xDtbt63Lq2?cluster=devnet) logged an R5 refusal for synthetic prices against the initialized [devnet USDC mint](https://solscan.io/token/4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU?cluster=devnet) at slot `533470134`. It did not trade or move tokens. All three transactions finalized on devnet; nothing was deployed to real mainnet.
+
+To use this policy from MCP, set `PRICE_HOLD_POLICY=DvSF9EU1Gowf52jN4K9dPNWZMfCJsCVw84TNBwNphHH8`. The account sets a 60-second age limit, 250 bps divergence, and a $250 notional cap. The hosted demo does not use this policy unless its deployment environment opts in.
 
 ## What is the agent, and what is not
 
